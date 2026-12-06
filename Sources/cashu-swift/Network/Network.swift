@@ -115,44 +115,39 @@ struct Network {
         }
     }
     
-    static func parse(_ data:Data) -> Swift.Error {
-        if let string = String(data: data, encoding: .utf8) {
-            return filterErrorMessage(string)
-        } else {
-            return CashuError.unknownError("Could not decode server response data of lenght \(data.count) bytes.")
+    static func parse(_ data: Data) -> Swift.Error {
+        struct ErrorResponse: Decodable { let code: Int?; let detail: String? }
+        guard let response = try? JSONDecoder().decode(ErrorResponse.self, from: data),
+              response.code != nil || response.detail != nil else {
+            return CashuError.unknownError(String(data: data, encoding: .utf8)
+                ?? "Could not decode server response data of length \(data.count) bytes.")
         }
+        return mintError(code: response.code, detail: response.detail ?? "")
     }
-    
-    static func filterErrorMessage(_ string: String) -> Swift.Error {
-        switch string {
-        case let s where s.contains("10002"):
-            return CashuError.blindedMessageAlreadySigned
-        case let s where s.contains("11001"):
-            return CashuError.alreadySpent
-        case let s where s.contains("11002"):
-            return CashuError.transactionUnbalanced
-        case let s where s.contains("11005"):
-            return CashuError.unitIsNotSupported(s)
-        case let s where s.contains("11006"):
-            return CashuError.amountOutsideOfLimitRange
-        case let s where s.contains("12002"):
-            return CashuError.keysetInactive
-        case let s where s.contains("20001"):
-            return CashuError.quoteNotPaid
-        case let s where s.contains("2001"): // to account for a typo in nutshell error codes
-            return CashuError.quoteNotPaid
-        case let s where s.contains("20002"):
-            return CashuError.proofsAlreadyIssuedForQuote
-        case let s where s.contains("20003"):
-            return CashuError.mintingDisabled
-        case let s where s.contains("20005"):
-            return CashuError.quoteIsPending
-        case let s where s.contains("20006"):
-            return CashuError.invoiceAlreadyPaid
-        case let s where s.contains("20007"):
-            return CashuError.quoteIsExpired
-        default:
-            return CashuError.unknownError(string)
+
+    /// Maps NUT error codes: https://github.com/cashubtc/nuts/blob/main/error_codes.md
+    static func mintError(code: Int?, detail: String) -> Swift.Error {
+        switch code {
+        case 10002, 11003: return CashuError.blindedMessageAlreadySigned
+        case 11001: return CashuError.alreadySpent
+        case 11002: return CashuError.proofsPending
+        case 11004: return CashuError.outputsPending
+        case 11005: return CashuError.transactionUnbalanced
+        case 11006: return CashuError.amountOutsideOfLimitRange
+        case 11007: return CashuError.duplicateInputs
+        case 11008: return CashuError.duplicateOutputs
+        case 11009, 11010: return CashuError.unitError(detail)
+        case 11013: return CashuError.unitIsNotSupported(detail)
+        case 12001: return CashuError.keysetUnknown
+        case 12002: return CashuError.keysetInactive
+        case 12003: return CashuError.keysetExpired
+        case 20001, 2001: return CashuError.quoteNotPaid // 2001: a typo in older nutshell versions
+        case 20002: return CashuError.proofsAlreadyIssuedForQuote
+        case 20003: return CashuError.mintingDisabled
+        case 20005: return CashuError.quoteIsPending
+        case 20006: return CashuError.invoiceAlreadyPaid
+        case 20007: return CashuError.quoteIsExpired
+        default: return CashuError.unknownError(detail.isEmpty ? "Mint error code \(code.map(String.init) ?? "none")" : detail)
         }
     }
 }
