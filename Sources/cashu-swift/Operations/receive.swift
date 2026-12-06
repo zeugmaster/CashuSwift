@@ -27,6 +27,33 @@ extension CashuSwift {
                                seed: String?,
                                privateKey: String?,
                                preferredReturnDistribution: [Int]? = nil, session: URLSession = .shared) async throws -> ReceiveResult {
+        let context = try prepareReceive(token: token, of: mint, seed: seed, privateKey: privateKey,
+                                         preferredReturnDistribution: preferredReturnDistribution)
+        return try await receive(context: context, session: session)
+    }
+
+    /// Outputs for a receive, built before any network call. Reserve `counterIncrease`
+    /// before calling `receive(context:session:)` so concurrent operations never reuse a
+    /// deterministic derivation index (the mint rejects reused outputs with 11008).
+    public struct ReceiveContext: Sendable {
+        public let mintURL: URL
+        public let unit: String
+        let inputs: [Proof]
+        let keyset: Keyset
+        let outputs: [Output]
+        let blindingFactors: [String]
+        let secrets: [String]
+        let inputDLEQ: Crypto.DLEQVerificationResult
+        public let counterIncrease: (keysetID: String, increase: Int)
+    }
+
+    /// Validates and unlocks the token and builds its outputs without contacting the mint.
+    /// Parameters are the same as `receive(token:of:seed:privateKey:preferredReturnDistribution:session:)`.
+    public static func prepareReceive(token: Token,
+                                      of mint: Mint,
+                                      seed: String?,
+                                      privateKey: String?,
+                                      preferredReturnDistribution: [Int]? = nil) throws -> ReceiveContext {
         
         // this should check whether proofs are from this mint and not multi unit FIXME: potentially wonky and not very descriptive
         guard token.proofsByMint.count == 1 else {
@@ -89,10 +116,41 @@ extension CashuSwift {
             break
         }
         
-        let swapResult = try await swap(inputs: inputProofs, with: mint, seed: seed,
-                                        preferredReturnDistribution: preferredReturnDistribution, session: session)
-        return ReceiveResult(proofs: swapResult.new,
-                             inputDLEQ: swapResult.inputDLEQ,
-                             outputDLEQ: swapResult.outputDLEQ)
+        let inputDLEQ = try Crypto.checkDLEQ(for: inputProofs, with: mint)
+        let returnAmount = sum(inputProofs) - (try calculateFee(for: inputProofs, of: mint))
+        guard returnAmount > 0 else {
+            throw CashuError.insufficientInputs("Token amount does not cover the mint's input fee.")
+        }
+        let distribution = (preferredReturnDistribution ?? splitIntoBase2Numbers(returnAmount)).sorted()
+        guard distribution.reduce(0, +) == returnAmount else {
+            throw CashuError.preferredDistributionMismatch(
+                "preferredReturnDistribution sum (\(distribution.reduce(0, +))) does not match the received amount (\(returnAmount)).")
+        }
+        guard let keyset = activeKeysetForUnit(proofUnit, mint: mint) else {
+            throw CashuError.noActiveKeysetForUnit(proofUnit)
+        }
+        let (outputs, blindingFactors, secrets) = try Crypto.generateOutputs(
+            amounts: distribution,
+            keysetID: keyset.keysetID,
+            deterministicFactors: seed.map { ($0, keyset.derivationCounter) })
+        return ReceiveContext(mintURL: mint.url, unit: proofUnit, inputs: inputProofs, keyset: keyset,
+                              outputs: outputs, blindingFactors: blindingFactors, secrets: secrets,
+                              inputDLEQ: inputDLEQ,
+                              counterIncrease: (keyset.keysetID, seed == nil ? 0 : outputs.count))
+    }
+
+    /// Swaps a prepared receive with its mint. Never changes a caller's counters.
+    public static func receive(context: ReceiveContext, session: URLSession = .shared) async throws -> ReceiveResult {
+        let response = try await Network.post(url: context.mintURL.appending(path: "/v1/swap"),
+                                              body: SwapRequest(inputs: stripDLEQ(context.inputs),
+                                                                outputs: context.outputs),
+                                              expected: SwapResponse.self, session: session)
+        guard response.signatures.count == context.outputs.count else {
+            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures for \(context.outputs.count) outputs.")
+        }
+        let proofs = try Crypto.unblindPromises(response.signatures, blindingFactors: context.blindingFactors,
+                                                secrets: context.secrets, keyset: context.keyset)
+        let outputDLEQ = try Crypto.checkDLEQ(for: proofs, with: Mint(url: context.mintURL, keysets: [context.keyset]))
+        return ReceiveResult(proofs: proofs, inputDLEQ: context.inputDLEQ, outputDLEQ: outputDLEQ)
     }
 }

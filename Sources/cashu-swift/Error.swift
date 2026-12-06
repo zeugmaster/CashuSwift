@@ -14,16 +14,22 @@ public enum CashuError: Swift.Error {
     case cryptoError(String)
     
     case quoteNotPaid // 20001
-    case blindedMessageAlreadySigned // 10002
+    case blindedMessageAlreadySigned // 11003 (10002 before the NUT error code renumbering)
     case alreadySpent // 11001
-    case transactionUnbalanced // 11002
+    case proofsPending // 11002
+    case outputsPending // 11004
+    case transactionUnbalanced // 11005
+    case duplicateInputs // 11007
+    case duplicateOutputs // 11008
+    case keysetUnknown // 12001
+    case keysetExpired // 12003
     case invalidToken
     case tokenEncoding(String)
     case tokenDecoding(String)
     case unsupportedToken(String)
     case inputError(String)
     case insufficientInputs(String)
-    case unitIsNotSupported(String) // 11005
+    case unitIsNotSupported(String) // 11013
     case keysetInactive // 12002
     case amountOutsideOfLimitRange // 11006
     case proofsAlreadyIssuedForQuote // 20002
@@ -74,7 +80,13 @@ extension CashuError: LocalizedError {
         case .quoteNotPaid: return "Quote not paid"
         case .blindedMessageAlreadySigned: return "Blinded message already signed"
         case .alreadySpent: return "Proofs already spent"
+        case .proofsPending: return "Proofs are pending"
+        case .outputsPending: return "Outputs are pending"
         case .transactionUnbalanced: return "Transaction unbalanced"
+        case .duplicateInputs: return "Duplicate inputs provided"
+        case .duplicateOutputs: return "Duplicate outputs provided"
+        case .keysetUnknown: return "Keyset is not known"
+        case .keysetExpired: return "Keyset has expired"
         case .invalidToken: return "Invalid token"
         case .tokenEncoding(let msg): return "Token encoding error: \(msg)"
         case .tokenDecoding(let msg): return "Token decoding error: \(msg)"
@@ -128,6 +140,12 @@ extension CashuError: Equatable {
              (.blindedMessageAlreadySigned, .blindedMessageAlreadySigned),
              (.alreadySpent, .alreadySpent),
              (.transactionUnbalanced, .transactionUnbalanced),
+             (.proofsPending, .proofsPending),
+             (.outputsPending, .outputsPending),
+             (.duplicateInputs, .duplicateInputs),
+             (.duplicateOutputs, .duplicateOutputs),
+             (.keysetUnknown, .keysetUnknown),
+             (.keysetExpired, .keysetExpired),
              (.invalidToken, .invalidToken),
              (.keysetInactive, .keysetInactive),
              (.amountOutsideOfLimitRange, .amountOutsideOfLimitRange),
