@@ -163,8 +163,8 @@ extension CashuSwift {
                 self.quote = try Generic.requireString(dict, key: "quote", on: "Generic.MintQuote")
                 self.request = try Generic.requireString(dict, key: "request", on: "Generic.MintQuote")
                 self.unit = try Generic.requireString(dict, key: "unit", on: "Generic.MintQuote")
-                self.amount = Generic.optionalInt(dict, key: "amount")
-                self.expiry = Generic.optionalInt(dict, key: "expiry")
+                self.amount = try Generic.optionalInt(dict, key: "amount")
+                self.expiry = try Generic.optionalInt(dict, key: "expiry")
                 if case let .string(s) = dict["state"] ?? .null {
                     self.state = QuoteState(rawValue: s)
                 } else {
@@ -229,7 +229,7 @@ extension CashuSwift {
             }
 
             public func requiredInputAmount(inputFee: Int) throws -> Int {
-                amount + feeReserve + inputFee
+                try Onchain.add(Onchain.add(amount, feeReserve), inputFee)
             }
 
             public init(from decoder: Decoder) throws {
@@ -241,7 +241,7 @@ extension CashuSwift {
                 self.raw = dict
                 self.quote = try Generic.requireString(dict, key: "quote", on: "Generic.MeltQuote")
                 self.unit = try Generic.requireString(dict, key: "unit", on: "Generic.MeltQuote")
-                guard let amount = Generic.optionalInt(dict, key: "amount") else {
+                guard let amount = try Generic.optionalInt(dict, key: "amount") else {
                     throw DecodingError.dataCorruptedError(
                         forKey: DynamicKey("amount"),
                         in: c,
@@ -249,8 +249,8 @@ extension CashuSwift {
                     )
                 }
                 self.amount = amount
-                self.feeReserve = Generic.optionalInt(dict, key: "fee_reserve") ?? 0
-                self.expiry = Generic.optionalInt(dict, key: "expiry")
+                self.feeReserve = try Generic.optionalInt(dict, key: "fee_reserve") ?? 0
+                self.expiry = try Generic.optionalInt(dict, key: "expiry")
                 if case let .string(s) = dict["state"] ?? .null {
                     self.state = QuoteState(rawValue: s)
                 } else {
@@ -407,12 +407,18 @@ extension CashuSwift {
             return value
         }
 
-        fileprivate static func optionalInt(_ dict: JSONObject, key: String) -> Int? {
+        /// `nil` when absent or not a number; throws when the mint sends a number `Int` can not hold.
+        fileprivate static func optionalInt(_ dict: JSONObject, key: String) throws -> Int? {
+            let value: Int?
             switch dict[key] {
-            case .integer(let v): return Int(v)
-            case .double(let v): return Int(v)
+            case .integer(let v): value = Int(exactly: v)
+            case .double(let v): value = Int(exactly: v.rounded(.towardZero))
             default: return nil
             }
+            guard let value else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Field '\(key)' is outside the supported integer range."))
+            }
+            return value
         }
 
         fileprivate static func decodeChange(from decoder: Decoder) throws -> [Promise]? {

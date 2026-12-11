@@ -93,11 +93,11 @@ extension CashuSwift.TokenV4 {
         self.tokens = try tokensArray.map { try TokenEntry(fromCBOR: $0) }
     }
 
-    func toCBOR() -> CBOR {
+    func toCBOR() throws -> CBOR {
         var cborMap: [CBOR: CBOR] = [
             .utf8String("m"): .utf8String(mint),
             .utf8String("u"): .utf8String(unit),
-            .utf8String("t"): .array(tokens.map { $0.toCBOR() })
+            .utf8String("t"): .array(try tokens.map { try $0.toCBOR() })
         ]
         if let memo = memo {
             cborMap[.utf8String("d")] = .utf8String(memo)
@@ -126,10 +126,10 @@ extension CashuSwift.TokenV4.TokenEntry {
         self.proofs = try proofsArray.map { try Proof(fromCBOR: $0) }
     }
 
-    func toCBOR() -> CBOR {
+    func toCBOR() throws -> CBOR {
         let cborMap: [CBOR: CBOR] = [
             .utf8String("i"): .byteString([UInt8](keysetID)),
-            .utf8String("p"): .array(proofs.map { $0.toCBOR() })
+            .utf8String("p"): .array(try proofs.map { try $0.toCBOR() })
         ]
         return .map(cborMap)
     }
@@ -152,7 +152,10 @@ extension CashuSwift.TokenV4.TokenEntry.Proof {
             )
         }
 
-        self.amount = Int(amountValue)
+        guard let amount = Int(exactly: amountValue), amount > 0 else {
+            throw CashuError.tokenDecoding("Proof amount \(amountValue) is outside the supported range.")
+        }
+        self.amount = amount
         self.secret = secret
         self.signature = signatureData
         self.witness = cborMap[.utf8String("w")]?.asString()
@@ -164,9 +167,12 @@ extension CashuSwift.TokenV4.TokenEntry.Proof {
         }
     }
 
-    func toCBOR() -> CBOR {
+    func toCBOR() throws -> CBOR {
+        guard amount > 0, let cborAmount = UInt64(exactly: amount) else {
+            throw CashuError.tokenEncoding("Proof amount \(amount) can not be encoded.")
+        }
         var cborMap: [CBOR: CBOR] = [
-            .utf8String("a"): .unsignedInt(UInt64(amount)),
+            .utf8String("a"): .unsignedInt(cborAmount),
             .utf8String("s"): .utf8String(secret),
             .utf8String("c"): .byteString([UInt8](signature))
         ]
@@ -216,9 +222,9 @@ extension CashuSwift.TokenV4.TokenEntry.Proof.DLEQProof {
 
 extension CashuSwift.TokenV4 {
     public func serialize() throws -> String {
-        let cborValue = self.toCBOR()
+        let cborValue = try self.toCBOR()
         let cborData = cborValue.encode()
-        
+
         let base64URLSafe = Data(cborData).base64EncodedString()
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "+", with: "-")
@@ -238,7 +244,7 @@ extension CashuSwift.TokenV4 {
         }
         
         // Decode CBOR data into a CBOR value
-        guard let cborValue = try? CBOR.decode([UInt8](cborData)) else {
+        guard let cborValue = try? CBOR.decodeUntrusted([UInt8](cborData)) else {
             throw CashuError.tokenDecoding("Could not turn data into CBOR")
         }
         

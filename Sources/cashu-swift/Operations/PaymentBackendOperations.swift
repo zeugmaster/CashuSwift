@@ -208,6 +208,10 @@ extension CashuSwift {
         let url = mint.url.appending(path: "/v1/mint/\(quote.method.rawValue)")
         let response = try await Network.post(url: url, body: executionBody, expected: MintExecutionResponse.self, session: session)
 
+        guard response.signatures.count == outputs.outputs.count,
+              zip(response.signatures, outputs.outputs).allSatisfy({ $0.amount == $1.amount }) else {
+            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures that do not match the \(outputs.outputs.count) outputs.")
+        }
         let proofs = try Crypto.unblindPromises(
             response.signatures,
             blindingFactors: outputs.blindingFactors,
@@ -272,7 +276,7 @@ extension CashuSwift {
         let inputFee = try calculateFee(for: proofs, of: mint)
         let targetAmount = try quote.requiredInputAmount(inputFee: inputFee)
 
-        guard sum(proofs) >= targetAmount else {
+        guard try sum(proofs) >= targetAmount else {
             throw CashuError.insufficientInputs("Input sum does not cover total amount needed: \(targetAmount)")
         }
 

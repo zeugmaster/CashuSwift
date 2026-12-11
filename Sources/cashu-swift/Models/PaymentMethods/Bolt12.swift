@@ -166,7 +166,7 @@ extension CashuSwift {
             }
 
             public func requiredInputAmount(inputFee: Int) throws -> Int {
-                amount + feeReserve + inputFee
+                try Onchain.add(Onchain.add(amount, feeReserve), inputFee)
             }
 
             enum CodingKeys: String, CodingKey {

@@ -97,7 +97,8 @@ extension CashuSwift {
             self.memo = token.memo
             // Legacy V3 tokens may omit unit. Receive-time keyset validation rejects this fallback for non-sat proofs.
             self.unit = token.unit ?? "sat"
-            self.proofsByMint = Dictionary(uniqueKeysWithValues: token.token.map { ($0.mint, $0.proofs) })
+            // A mint listed twice is merged rather than trapping on the duplicate key.
+            self.proofsByMint = Dictionary(token.token.map { ($0.mint, $0.proofs) }, uniquingKeysWith: +)
         }
         
         init(token:TokenV4) throws {
@@ -216,6 +217,7 @@ extension CashuSwift.Token {
         
         // Decode as concrete Proof type, which conforms to ProofRepresenting
         let proofs = try container.decode([String: [CashuSwift.Proof]].self, forKey: .proofsByMint)
+        try CashuSwift.validateDecodedAmounts(proofs.values.flatMap { $0 })
         self.proofsByMint = proofs.mapValues { $0 } // Type erasure happens here
     }
     
@@ -294,8 +296,7 @@ extension CashuSwift.Token {
         }
         
         if let requestAmount = request.amount {
-            let totalAmount = proofs.reduce(0) { $0 + $1.amount }
-            if totalAmount != requestAmount {
+            guard let totalAmount = try? CashuSwift.sum(proofs), totalAmount == requestAmount else {
                 return false
             }
         }
@@ -319,8 +320,8 @@ extension CashuSwift.Token {
         }
         
         if let requestAmount = request.amount {
-            let totalAmount = proofsByMint.values.flatMap { $0 }.reduce(0) { $0 + $1.amount }
-            if totalAmount != requestAmount {
+            guard let totalAmount = try? CashuSwift.sum(proofsByMint.values.flatMap { $0 }),
+                  totalAmount == requestAmount else {
                 return false
             }
         }
@@ -354,9 +355,9 @@ extension CashuSwift.Token {
     }
     
     /// Calculates the total amount of all proofs in the token.
-    /// - Returns: The sum of all proof amounts
+    /// - Returns: The sum of all proof amounts, saturating instead of trapping on overflow
     public func totalAmount() -> Int {
-        return proofsByMint.values.flatMap { $0 }.reduce(0) { $0 + $1.amount }
+        return proofsByMint.values.flatMap { $0 }.sum
     }
 }
 
@@ -400,14 +401,17 @@ extension String {
     
     public func deserializeToken() throws -> CashuSwift.Token {
         
+        let token: CashuSwift.Token
         if self.hasPrefix("cashuA") {
-            return try CashuSwift.Token(token: CashuSwift.TokenV3(tokenString: self))
-            
+            token = try CashuSwift.Token(token: CashuSwift.TokenV3(tokenString: self))
+
         } else if self.hasPrefix("cashuB") {
-            return try CashuSwift.Token(token: CashuSwift.TokenV4(tokenString: self))
-            
+            token = try CashuSwift.Token(token: CashuSwift.TokenV4(tokenString: self))
+
         } else {
             throw CashuError.tokenDecoding("Token string does not start with 'cashuA' or 'cashuB'")
         }
+        try CashuSwift.validateDecodedAmounts(token.proofsByMint.values.flatMap { $0 })
+        return token
     }
 }

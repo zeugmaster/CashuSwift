@@ -45,13 +45,13 @@ extension CashuSwift {
         let inputDLEQ = try Crypto.checkDLEQ(for: inputs, with: mint)
         
         let fee = try calculateFee(for: inputs, of: mint)
-        let proofSum = sum(inputs)
-        
+        let proofSum = try sum(inputs)
+
         let returnAmount:Int
         let changeAmount:Int
-        
+
         if let amount {
-            if proofSum >= amount + fee {
+            if proofSum >= (try Onchain.add(amount, fee)) {
                 returnAmount = amount
                 changeAmount = proofSum - returnAmount - fee
             } else {
@@ -75,23 +75,22 @@ extension CashuSwift {
             // consolidation-time rebalancing toward a denomination target.
             swapDistribution = preferredReturnDistribution ?? splitIntoBase2Numbers(returnAmount)
             changeDistribution = []
-            guard swapDistribution.reduce(0, +) == returnAmount else {
+            guard (try? Onchain.total(swapDistribution)) == returnAmount else {
                 throw CashuError.preferredDistributionMismatch(
                 """
                 preferredReturnDistribution does not add up to the returned amount.
-                proof sum: \(proofSum), return amount: \(returnAmount), fees: \(fee), \
-                preferred distr sum: \(swapDistribution.reduce(0, +))
+                proof sum: \(proofSum), return amount: \(returnAmount), fees: \(fee)
                 """)
             }
         } else {
             swapDistribution = CashuSwift.splitIntoBase2Numbers(returnAmount)
             changeDistribution = preferredReturnDistribution ?? splitIntoBase2Numbers(changeAmount)
-            guard changeDistribution.reduce(0, +) == changeAmount else {
+            guard (try? Onchain.total(changeDistribution)) == changeAmount else {
                 throw CashuError.preferredDistributionMismatch(
                 """
                 preferredReturnDistribution does not add up to expected change amount.
                 proof sum: \(proofSum), return amount: \(returnAmount), change amount: \
-                \(changeAmount), fees: \(fee), preferred distr sum: \(changeDistribution.reduce(0, +))
+                \(changeAmount), fees: \(fee)
                 """)
             }
         }
@@ -110,7 +109,11 @@ extension CashuSwift {
         let swapResponse = try await Network.post(url: mint.url.appending(path: "/v1/swap"),
                                                   body: swapRequest,
                                                   expected: SwapResponse.self, session: session)
-        
+
+        guard swapResponse.signatures.count == outputs.count,
+              zip(swapResponse.signatures, outputs).allSatisfy({ $0.amount == $1.amount }) else {
+            throw CashuError.cryptoError("Mint returned \(swapResponse.signatures.count) signatures that do not match the \(outputs.count) outputs.")
+        }
         var changeProofs = try Crypto.unblindPromises(swapResponse.signatures,
                                                       blindingFactors: bfs,
                                                       secrets: secrets,

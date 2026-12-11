@@ -73,7 +73,10 @@ extension CashuSwift {
             
             for i in 0..<amounts.count {
                 if let deterministicFactors = deterministicFactors {
-                    let index = deterministicFactors.counter + i
+                    let (index, overflow) = deterministicFactors.counter.addingReportingOverflow(i)
+                    guard !overflow, index >= 0 else {
+                        throw Error.secretDerivation("Derivation counter \(deterministicFactors.counter) is out of range.")
+                    }
                     let deterministic = try generateDeterministicOutput(keysetID: keysetID,
                                                                     seed: deterministicFactors.seed,
                                                                     index: index)
@@ -130,7 +133,9 @@ extension CashuSwift {
                                                   index: Int) throws -> (output:PublicKey,
                                                                          blindingFactor: PrivateKey,
                                                                          secret:String) {
-            let keysetInt = keysetID.count == 16 ? convertHexKeysetID(keysetID: keysetID)! : convertKeysetID(keysetID: keysetID)!
+            guard let keysetInt = keysetID.count == 16 ? convertHexKeysetID(keysetID: keysetID) : convertKeysetID(keysetID: keysetID) else {
+                throw Error.secretDerivation("Keyset ID \(keysetID) can not be used for secret derivation.")
+            }
             
             let secretPath = "m/129372'/0'/\(keysetInt)'/\(index)'/0"
             let blindingFactorPath = "m/129372'/0'/\(keysetInt)'/\(index)'/1"
@@ -343,6 +348,9 @@ extension CashuSwift {
             // R2 = s*B' - e*C'
             // e == hash(R1,R2,A,C') # must be True
             
+            // secp256k1 tweaks read exactly 32 bytes; shorter scalars from a token would be read out of bounds.
+            guard e.count == 32, s.count == 32 else { return false }
+            
             let sTimesG = try PrivateKey(dataRepresentation: s).publicKey
             let eTimesA = try A.multiply([UInt8](e))
             
@@ -368,6 +376,7 @@ extension CashuSwift {
             // B' = Y + r*G
             //
             // R1 = ... (same as Alice)
+            guard r.count == 32 else { return false }
             let Y = try secureHashToCurve(message: x)
             let rA =  try A.multiply([UInt8](r))
             let C_ = try C.combine([rA])
@@ -421,14 +430,13 @@ extension CashuSwift {
                     part.replace("'", with: "")
                     index = 2147483648
                 }
-                if let i = Int(part) {
-                     index += i
-                } else {
+                // BIP32 child numbers are below 2^31 (hardened adds 2^31), so larger counters must fail.
+                guard let i = Int(part), (0..<2147483648).contains(i), let childIndex = UInt32(exactly: index + i) else {
                     logger.error("Secret derivation: Unable to calculate child private key from derivation path string.")
                     throw Error.secretDerivation("Unable to calculate child private key from derivation path string.")
                 }
                 //derive child for current key and set current = new
-                let new = try PrivateChildKeyDerivator().privateKey(privateParentKey: current, index: UInt32(index))
+                let new = try PrivateChildKeyDerivator().privateKey(privateParentKey: current, index: childIndex)
                 current = new
             }
 
@@ -441,14 +449,14 @@ extension CashuSwift {
 
 @available(*, deprecated, message: "pre v1 keyset IDs are no longer supported")
 func convertKeysetID(keysetID: String) -> Int? {
-    let data = [UInt8](Data(base64Encoded: keysetID)!)
+    guard let data = Data(base64Encoded: keysetID).map([UInt8].init) else { return nil }
     let big = BInt(bytes: data)
     let result = big % (Int(pow(2.0, 31.0)) - 1)
     return Int(result)
 }
 
 func convertHexKeysetID(keysetID: String) -> Int? {
-    let data = try! [UInt8](Data(keysetID.bytes))
+    guard let data = try? keysetID.bytes else { return nil }
     let big = BInt(bytes: data)
     let result = big % (Int(pow(2.0, 31.0)) - 1)
     return Int(result)

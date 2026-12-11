@@ -207,6 +207,7 @@ extension CashuSwift {
         var d = 1
         while d <= cap {
             result.append(d)
+            guard d <= Int.max / 2 else { break } // the next shift would wrap and loop forever
             d <<= 1
         }
         return result

@@ -394,6 +394,9 @@ extension CashuSwift {
             if amount != nil && unit == nil {
                 throw CashuError.paymentRequestValidation("Unit must be set when amount is specified")
             }
+            if let amount, amount < 0 {
+                throw CashuError.paymentRequestValidation("Amount must not be negative")
+            }
         }
         
         /// Checks if a mint URL is accepted by this payment request.
@@ -435,7 +438,10 @@ extension CashuSwift {
             self.paymentId = cborMap[.utf8String("i")]?.asString()
             
             if let amountUInt = cborMap[.utf8String("a")]?.asUnsignedInt() {
-                self.amount = Int(amountUInt)
+                guard let amount = Int(exactly: amountUInt) else {
+                    throw CashuError.paymentRequestDecoding("Amount \(amountUInt) is outside the supported range")
+                }
+                self.amount = amount
             } else {
                 self.amount = nil
             }
@@ -544,7 +550,7 @@ extension CashuSwift {
                 throw CashuError.paymentRequestDecoding("Could not decode base64 string")
             }
             
-            guard let cborValue = try? CBOR.decode([UInt8](cborData)) else {
+            guard let cborValue = try? CBOR.decodeUntrusted([UInt8](cborData)) else {
                 throw CashuError.paymentRequestDecoding("Could not decode CBOR data")
             }
             
@@ -591,11 +597,22 @@ extension CashuSwift {
             self.unit = unit
             self.proofs = proofs
         }
-        
+
+        /// Payloads arrive from untrusted senders, so amounts are validated like token amounts.
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(id: try container.decodeIfPresent(String.self, forKey: .id),
+                      memo: try container.decodeIfPresent(String.self, forKey: .memo),
+                      mint: try container.decode(String.self, forKey: .mint),
+                      unit: try container.decode(String.self, forKey: .unit),
+                      proofs: try container.decode([Proof].self, forKey: .proofs))
+            try CashuSwift.validateDecodedAmounts(proofs)
+        }
+
         /// Calculates the total amount of the payment.
-        /// - Returns: The sum of all proof amounts
+        /// - Returns: The sum of all proof amounts, saturating instead of trapping on overflow
         public func totalAmount() -> Int {
-            return proofs.reduce(0) { $0 + $1.amount }
+            return proofs.sum
         }
         
         /// Validates that the payload metadata satisfies a payment request.
@@ -637,7 +654,7 @@ extension CashuSwift {
             
             // Check amount matches
             if let requestAmount = request.amount {
-                let total = totalAmount()
+                let total = try CashuSwift.sum(proofs)
                 if total != requestAmount {
                     throw CashuError.paymentRequestValidation("Amount mismatch: expected \(requestAmount), got \(total)")
                 }

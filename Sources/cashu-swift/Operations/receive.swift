@@ -117,14 +117,14 @@ extension CashuSwift {
         }
         
         let inputDLEQ = try Crypto.checkDLEQ(for: inputProofs, with: mint)
-        let returnAmount = sum(inputProofs) - (try calculateFee(for: inputProofs, of: mint))
+        let returnAmount = try sum(inputProofs) - calculateFee(for: inputProofs, of: mint)
         guard returnAmount > 0 else {
             throw CashuError.insufficientInputs("Token amount does not cover the mint's input fee.")
         }
         let distribution = (preferredReturnDistribution ?? splitIntoBase2Numbers(returnAmount)).sorted()
-        guard distribution.reduce(0, +) == returnAmount else {
+        guard (try? Onchain.total(distribution)) == returnAmount else {
             throw CashuError.preferredDistributionMismatch(
-                "preferredReturnDistribution sum (\(distribution.reduce(0, +))) does not match the received amount (\(returnAmount)).")
+                "preferredReturnDistribution does not sum to the received amount (\(returnAmount)).")
         }
         guard let keyset = activeKeysetForUnit(proofUnit, mint: mint) else {
             throw CashuError.noActiveKeysetForUnit(proofUnit)
@@ -145,8 +145,9 @@ extension CashuSwift {
                                               body: SwapRequest(inputs: stripDLEQ(context.inputs),
                                                                 outputs: context.outputs),
                                               expected: SwapResponse.self, session: session)
-        guard response.signatures.count == context.outputs.count else {
-            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures for \(context.outputs.count) outputs.")
+        guard response.signatures.count == context.outputs.count,
+              zip(response.signatures, context.outputs).allSatisfy({ $0.amount == $1.amount }) else {
+            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures that do not match the \(context.outputs.count) outputs.")
         }
         let proofs = try Crypto.unblindPromises(response.signatures, blindingFactors: context.blindingFactors,
                                                 secrets: context.secrets, keyset: context.keyset)

@@ -29,7 +29,7 @@ let package = Package(
         .package(url: "https://github.com/myfreeweb/SwiftCBOR.git",
                  from: "0.4.4"),
         .package(url: "https://github.com/zeugmaster/Bolt11.git",
-                 exact: "0.1.3"),
+                 .upToNextMinor(from: "0.1.3")),
         .package(url: "https://github.com/zeugmaster/Bolt12.git",
                  exact: "0.1.0")
     ],
