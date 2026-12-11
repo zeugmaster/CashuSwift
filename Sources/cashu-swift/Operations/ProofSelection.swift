@@ -71,7 +71,8 @@ extension CashuSwift {
         /// For direct sends, break otherwise-equal candidates by keeping the
         /// recipient on *active* keysets. Never overrides proof-count/fee order.
         public var avoidInactiveKeysetsForDirectSend: Bool
-        /// Guardrail on the fee-aware open-state count. `nil` disables the cap.
+        /// Guardrail on the fee-aware open-state count. `nil` disables the cap. Also bounds the
+        /// exact direct-send table; past it the direct stage is skipped and a swap is selected.
         public var maxStates: Int?
         /// When the state cap is hit: return the best feasible result found so
         /// far (`true`) or throw `.stateLimitExceeded` (`false`).
@@ -220,8 +221,19 @@ extension CashuSwift {
             let directItems = bundle(eligible,
                                      scoreForActive: directScorer(policy),
                                      dropFeeDominated: false)
-            if let state = exactDirectSubset(directItems, target: targetAmount) {
+            if let state = exactDirectSubset(directItems, target: targetAmount, maxStates: policy.maxStates) {
                 return directResult(state, items: directItems, proofs: proofs, target: targetAmount)
+            }
+            // When the DP hit its cap, a greedy pass over single proofs still finds the exact
+            // subset for power-of-two denominations. It only returns exact sums, so after an
+            // uncapped DP found none it finds none either.
+            let singles = eligible.map {
+                SelectionItem(indices: [$0.index], amount: $0.amount, ppk: $0.ppk, proofCount: 1,
+                              keysetScore: 0, tieBreak: $0.tieBreak)
+            }
+            if let state = greedyExactSubset(singles, target: targetAmount) {
+                return directResult(state, items: singles, proofs: proofs, target: targetAmount,
+                                    optimality: .bestEffortStateLimitHit)
             }
         }
 
@@ -322,6 +334,12 @@ extension CashuSwift {
                                         tieBreak: tieBreakValue(seed: seed,
                                                                 keysetID: p.keysetID,
                                                                 C: p.C)))
+        }
+        // Every selection state sums a subset of these, so bounded totals keep the DP arithmetic
+        // (including the fee's `ppk + 999`) from overflowing on mint-supplied amounts and fee rates.
+        guard (try? Onchain.total(result.map(\.amount))) != nil else { throw CashuError.invalidAmount }
+        guard let totalPPK = try? Onchain.total(result.map(\.ppk)), totalPPK <= Int.max - 999 else {
+            throw CashuError.feeCalculationError("Input fee rates are negative or their total overflows.")
         }
         return result
     }
@@ -447,10 +465,13 @@ extension CashuSwift {
 
     /// Exact subset-sum DP keyed by amount `≤ target`. `dp[a]` keeps the best
     /// state reaching exactly `a` under the direct comparator. Returns the best
-    /// state reaching exactly `target`, or `nil` if none exists.
-    private static func exactDirectSubset(_ items: [SelectionItem], target: Int) -> SelectionState? {
+    /// state reaching exactly `target`, or `nil` if none exists. The table can grow to
+    /// `target` entries (hundreds of MB for a wallet holding ~1M sats), so past
+    /// `maxStates` it gives up and returns `nil`.
+    private static func exactDirectSubset(_ items: [SelectionItem], target: Int, maxStates: Int?) -> SelectionState? {
         var dp: [Int: SelectionState] = [0: .zero]
         for (i, item) in items.enumerated() {
+            if let maxStates, dp.count > maxStates { return nil }
             // Transition only from states that predate this item (0/1 knapsack).
             let snapshot = dp
             for amount in snapshot.keys.sorted() {
@@ -465,6 +486,17 @@ extension CashuSwift {
             }
         }
         return dp[target]
+    }
+
+    /// Largest-first exact subset. Finds the fewest-proof exact subset whenever one exists
+    /// for divisible denominations (powers of two); may miss one otherwise.
+    private static func greedyExactSubset(_ items: [SelectionItem], target: Int) -> SelectionState? {
+        var state = SelectionState.zero
+        let order = items.indices.sorted { (items[$1].amount, items[$0].ppk) < (items[$0].amount, items[$1].ppk) }
+        for i in order where state.amount + items[i].amount <= target {
+            state = state.adding(items[i], itemIndex: i)
+        }
+        return state.amount == target ? state : nil
     }
 
     /// Direct-send comparator: fewest proofs, then lowest total ppk (the
@@ -599,7 +631,8 @@ extension CashuSwift {
     // MARK: - Result assembly
 
     private static func directResult<P: ProofRepresenting>(
-        _ state: SelectionState, items: [SelectionItem], proofs: [P], target: Int
+        _ state: SelectionState, items: [SelectionItem], proofs: [P], target: Int,
+        optimality: ProofSelectionOptimality = .provedOptimal
     ) -> ProofSelectionResult<P> {
         let proofIndices = state.chosen.flatMap { items[$0].indices }.sorted()
         let selected = proofIndices.map { proofs[$0] }
@@ -612,7 +645,7 @@ extension CashuSwift {
                                     changeOutputAmounts: [],
                                     blankOutputAmounts: [],
                                     keysetIDsSpent: Set(selected.map { $0.keysetID }),
-                                    optimality: .provedOptimal)
+                                    optimality: optimality)
     }
 
     private static func feeAwareResult<P: ProofRepresenting>(

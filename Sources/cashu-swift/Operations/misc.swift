@@ -272,12 +272,15 @@ public enum CashuSwift {
         var sumFees = 0
         for proof in proofs {
             if let feeRate = mint.keysets.first(where: { $0.keysetID == proof.keysetID })?.inputFeePPK {
-                sumFees += feeRate
+                guard let next = try? Onchain.add(sumFees, feeRate) else {
+                    throw CashuError.feeCalculationError("Input fee rate \(feeRate) of keyset \(proof.keysetID) is negative or the fee total overflows.")
+                }
+                sumFees = next
             } else {
                 throw CashuError.feeCalculationError("trying to calculate fees for proofs of keyset \(proof.keysetID) which does not seem to be associated with mint \(mint.url.absoluteString).")
             }
         }
-        return (sumFees + 999) / 1000
+        return sumFees / 1000 + (sumFees % 1000 == 0 ? 0 : 1)
     }
     
     public static func activeKeysetForUnit(_ unit:String, mint:MintRepresenting) -> Keyset? {

@@ -137,7 +137,7 @@ extension CashuSwift {
             }
 
             public func requiredInputAmount(inputFee: Int) throws -> Int {
-                amount + feeReserve + inputFee
+                try Onchain.add(Onchain.add(amount, feeReserve), inputFee)
             }
 
             enum CodingKeys: String, CodingKey {
@@ -279,7 +279,7 @@ extension CashuSwift {
                 numString = amountPart
             }
 
-            guard var n = Double(numString) else {
+            guard var n = Double(numString), n.isFinite else {
                 throw CashuError.bolt11InvalidInvoiceError("")
             }
 
@@ -293,7 +293,12 @@ extension CashuSwift {
                 throw CashuError.bolt11InvalidInvoiceError("")
             }
 
-            return n >= 1 ? Int(n) : 0
+            guard n >= 1 else { return 0 }
+            // Huge amounts overflow `Int` (or the multiplication to infinity); `Int(_:)` would trap.
+            guard let sats = Int(exactly: n.rounded(.down)) else {
+                throw CashuError.bolt11InvalidInvoiceError("Invoice amount is out of range.")
+            }
+            return sats
         }
     }
 }
