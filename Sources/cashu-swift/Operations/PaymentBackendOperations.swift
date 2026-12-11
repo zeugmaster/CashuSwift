@@ -272,7 +272,7 @@ extension CashuSwift {
         let inputFee = try calculateFee(for: proofs, of: mint)
         let targetAmount = try quote.requiredInputAmount(inputFee: inputFee)
 
-        guard sum(proofs) >= targetAmount else {
+        guard try sum(proofs) >= targetAmount else {
             throw CashuError.insufficientInputs("Input sum does not cover total amount needed: \(targetAmount)")
         }
 

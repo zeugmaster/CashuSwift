@@ -45,13 +45,13 @@ extension CashuSwift {
         let inputDLEQ = try Crypto.checkDLEQ(for: inputs, with: mint)
         
         let fee = try calculateFee(for: inputs, of: mint)
-        let proofSum = sum(inputs)
-        
+        let proofSum = try sum(inputs)
+
         let returnAmount:Int
         let changeAmount:Int
-        
+
         if let amount {
-            if proofSum >= amount + fee {
+            if proofSum >= (try Onchain.add(amount, fee)) {
                 returnAmount = amount
                 changeAmount = proofSum - returnAmount - fee
             } else {
@@ -75,23 +75,22 @@ extension CashuSwift {
             // consolidation-time rebalancing toward a denomination target.
             swapDistribution = preferredReturnDistribution ?? splitIntoBase2Numbers(returnAmount)
             changeDistribution = []
-            guard swapDistribution.reduce(0, +) == returnAmount else {
+            guard (try? Onchain.total(swapDistribution)) == returnAmount else {
                 throw CashuError.preferredDistributionMismatch(
                 """
                 preferredReturnDistribution does not add up to the returned amount.
-                proof sum: \(proofSum), return amount: \(returnAmount), fees: \(fee), \
-                preferred distr sum: \(swapDistribution.reduce(0, +))
+                proof sum: \(proofSum), return amount: \(returnAmount), fees: \(fee)
                 """)
             }
         } else {
             swapDistribution = CashuSwift.splitIntoBase2Numbers(returnAmount)
             changeDistribution = preferredReturnDistribution ?? splitIntoBase2Numbers(changeAmount)
-            guard changeDistribution.reduce(0, +) == changeAmount else {
+            guard (try? Onchain.total(changeDistribution)) == changeAmount else {
                 throw CashuError.preferredDistributionMismatch(
                 """
                 preferredReturnDistribution does not add up to expected change amount.
                 proof sum: \(proofSum), return amount: \(returnAmount), change amount: \
-                \(changeAmount), fees: \(fee), preferred distr sum: \(changeDistribution.reduce(0, +))
+                \(changeAmount), fees: \(fee)
                 """)
             }
         }

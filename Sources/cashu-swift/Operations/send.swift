@@ -42,7 +42,8 @@ extension CashuSwift {
                             preferredKeepDistribution: [Int]? = nil,
                             session: URLSession = .shared) async throws -> SendResult {
         if let amount, amount <= 0 { throw CashuError.invalidAmount }
-        if inputs.sum == (amount ?? inputs.sum), lockToPublicKey == nil {
+        let inputSum = try sum(inputs)
+        if inputSum == (amount ?? inputSum), lockToPublicKey == nil {
             return SendResult(token: try offlineToken(for: inputs, mint: mint, memo: memo),
                               send: [], change: [], outputDLEQ: .valid, counterIncrease: nil)
         }
@@ -56,7 +57,7 @@ extension CashuSwift {
     public static func prepareSend(inputs: [Proof], mint: Mint, amount: Int? = nil, seed: String?,
                                    memo: String? = nil, lockToPublicKey: String? = nil,
                                    preferredKeepDistribution: [Int]? = nil) throws -> SendContext {
-        let proofSum = sum(inputs)
+        let proofSum = try sum(inputs)
         let inputFee = try calculateFee(for: inputs, of: mint)
         
         // Validate amount is either nil or positive
@@ -80,9 +81,9 @@ extension CashuSwift {
         let split = try split(for: proofSum, target: amount, fee: inputFee)
 
         let keepDistribution = preferredKeepDistribution ?? splitIntoBase2Numbers(split.keepAmount)
-        guard keepDistribution.reduce(0, +) == split.keepAmount else {
+        guard (try? Onchain.total(keepDistribution)) == split.keepAmount else {
             throw CashuError.preferredDistributionMismatch(
-                "preferredKeepDistribution sum (\(keepDistribution.reduce(0, +))) does not match the keep amount (\(split.keepAmount)).")
+                "preferredKeepDistribution does not sum to the keep amount (\(split.keepAmount)).")
         }
         let keepOutputSets = try generateOutputs(distribution: keepDistribution,
                                                  mint: mint,

@@ -137,7 +137,7 @@ public enum CashuSwift {
         // (rather than the overpayment *beyond* the fee reserve) guarantees we never
         // under-provision and silently lose change, and — crucially — avoids generating
         // zero blank outputs when the selected proofs cover the required total exactly.
-        let maxPotentialReturn = proofs.sum - quote.amount - inputFee
+        let maxPotentialReturn = try sum(proofs) - Onchain.add(quote.amount, inputFee)
 
         let blankDistribution = Array(repeating: 0, count: calculateNumberOfBlankOutputs(maxPotentialReturn))
         
@@ -186,10 +186,18 @@ public enum CashuSwift {
         proofs.map({ CashuSwift.Proof($0) })
     }
     
-    static func sum(_ proofRepresenting:[ProofRepresenting]) -> Int {
-        proofRepresenting.reduce(0) { $0 + $1.amount }
+    /// Overflow-checked total for operations; throws `invalidAmount` on a negative amount or overflow.
+    static func sum(_ proofRepresenting:[ProofRepresenting]) throws -> Int {
+        try Onchain.total(proofRepresenting.map(\.amount))
     }
-    
+
+    /// Every amount must be positive and the total must fit in `Int`, so a decoded token always has a representable total.
+    static func validateDecodedAmounts(_ proofs: [ProofRepresenting]) throws {
+        guard proofs.allSatisfy({ $0.amount > 0 }), (try? sum(proofs)) != nil else {
+            throw CashuError.tokenDecoding("Token contains a non-positive amount or its total exceeds the supported range.")
+        }
+    }
+
     static func sum(_ outputs: [Output]) -> Int {
         outputs.reduce(0) { partialResult, o in
             partialResult + o.amount
@@ -436,8 +444,13 @@ extension Array where Element : ProofRepresenting {
         return proofs
     }
     
+    /// Total amount, saturating at `Int.max`/`Int.min` instead of trapping. Operations use the
+    /// throwing `CashuSwift.sum(_:)` where a wrong total must fail.
     public var sum: Int {
-        self.reduce(0) { $0 + $1.amount }
+        self.reduce(0) { total, proof in
+            let (next, overflow) = total.addingReportingOverflow(proof.amount)
+            return overflow ? (proof.amount > 0 ? .max : .min) : next
+        }
     }
 }
 
