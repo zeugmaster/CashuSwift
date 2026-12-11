@@ -161,11 +161,17 @@ public enum CashuSwift {
         let response = try await Network.post(url: mint.url.appending(path: "/v1/checkstate"),
                                               body: request,
                                               expected: Proof.StateCheckResponse.self, session: session)
-        return response.states.map { entry in
-            entry.state
-        }
+        return try states(response, for: proofs)
     }
-    
+
+    /// Callers index the result by proof position, so a short or long answer must fail.
+    private static func states(_ response: Proof.StateCheckResponse, for proofs: [ProofRepresenting]) throws -> [Proof.ProofState] {
+        guard response.states.count == proofs.count else {
+            throw CashuError.unknownError("Mint returned \(response.states.count) proof states for \(proofs.count) proofs.")
+        }
+        return response.states.map(\.state)
+    }
+
     public static func check(_ proofs:[ProofRepresenting], url:URL, session: URLSession = .shared) async throws -> [Proof.ProofState] {
         let ys = try proofs.map { proof in
             try Crypto.secureHashToCurve(message: proof.secret).stringRepresentation
@@ -175,9 +181,7 @@ public enum CashuSwift {
         let response = try await Network.post(url: url.appending(path: "/v1/checkstate"),
                                               body: request,
                                               expected: Proof.StateCheckResponse.self, session: session)
-        return response.states.map { entry in
-            entry.state
-        }
+        return try states(response, for: proofs)
     }
 
     // MARK: - MISC

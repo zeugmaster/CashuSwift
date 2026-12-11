@@ -348,6 +348,9 @@ extension CashuSwift {
             // R2 = s*B' - e*C'
             // e == hash(R1,R2,A,C') # must be True
             
+            // secp256k1 tweaks read exactly 32 bytes; shorter scalars from a token would be read out of bounds.
+            guard e.count == 32, s.count == 32 else { return false }
+            
             let sTimesG = try PrivateKey(dataRepresentation: s).publicKey
             let eTimesA = try A.multiply([UInt8](e))
             
@@ -373,6 +376,7 @@ extension CashuSwift {
             // B' = Y + r*G
             //
             // R1 = ... (same as Alice)
+            guard r.count == 32 else { return false }
             let Y = try secureHashToCurve(message: x)
             let rA =  try A.multiply([UInt8](r))
             let C_ = try C.combine([rA])

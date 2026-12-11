@@ -90,14 +90,20 @@ extension CashuSwift {
                 }) ?? 0
             }
             
-            // filter blindingfactor and secret arrays to include only the ones for outputs that exist
+            // Pair each signature with the output the mint says it signed, so a reordered,
+            // duplicated or mismatched response fails instead of unblinding the wrong secrets.
+            guard response.outputs.count == response.signatures.count,
+                  Set(response.outputs.map(\.B_)).count == response.outputs.count else {
+                throw CashuError.restoreError("Mint returned \(response.signatures.count) signatures for \(response.outputs.count) outputs.")
+            }
             var rs = [String]()
             var xs = [String]()
-            for i in 0..<outputs.count {
-                if response.outputs.contains(where: {$0.B_ == outputs[i].B_}) {
-                    rs.append(blindingFactors[i])
-                    xs.append(secrets[i])
+            for returned in response.outputs {
+                guard let i = outputs.firstIndex(where: { $0.B_ == returned.B_ }) else {
+                    throw CashuError.restoreError("Mint returned a signature for an output the wallet did not send.")
                 }
+                rs.append(blindingFactors[i])
+                xs.append(secrets[i])
             }
             
             let batchProofs = try Crypto.unblindPromises(response.signatures,

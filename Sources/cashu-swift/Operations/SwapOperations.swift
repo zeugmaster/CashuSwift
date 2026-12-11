@@ -109,7 +109,11 @@ extension CashuSwift {
         let swapResponse = try await Network.post(url: mint.url.appending(path: "/v1/swap"),
                                                   body: swapRequest,
                                                   expected: SwapResponse.self, session: session)
-        
+
+        guard swapResponse.signatures.count == outputs.count,
+              zip(swapResponse.signatures, outputs).allSatisfy({ $0.amount == $1.amount }) else {
+            throw CashuError.cryptoError("Mint returned \(swapResponse.signatures.count) signatures that do not match the \(outputs.count) outputs.")
+        }
         var changeProofs = try Crypto.unblindPromises(swapResponse.signatures,
                                                       blindingFactors: bfs,
                                                       secrets: secrets,

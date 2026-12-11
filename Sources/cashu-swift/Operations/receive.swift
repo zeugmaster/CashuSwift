@@ -145,8 +145,9 @@ extension CashuSwift {
                                               body: SwapRequest(inputs: stripDLEQ(context.inputs),
                                                                 outputs: context.outputs),
                                               expected: SwapResponse.self, session: session)
-        guard response.signatures.count == context.outputs.count else {
-            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures for \(context.outputs.count) outputs.")
+        guard response.signatures.count == context.outputs.count,
+              zip(response.signatures, context.outputs).allSatisfy({ $0.amount == $1.amount }) else {
+            throw CashuError.cryptoError("Mint returned \(response.signatures.count) signatures that do not match the \(context.outputs.count) outputs.")
         }
         let proofs = try Crypto.unblindPromises(response.signatures, blindingFactors: context.blindingFactors,
                                                 secrets: context.secrets, keyset: context.keyset)
