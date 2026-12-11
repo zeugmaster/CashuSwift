@@ -240,6 +240,21 @@ final class CrashHardeningTests: XCTestCase {
         }
     }
 
+    func testInvalidKeysetIsSkippedWhenOthersAreValid() async throws {
+        let valid = try F.json(F.mint(url: URL(string: Self.mintURL)!).keysets[0])
+        let validID = try XCTUnwrap(valid["id"] as? String)
+        let bad: [String: Any] = ["id": Self.v0ID, "unit": "sat", "active": true, "keys": ["1": F.point]]
+        let (stub, session) = try stub { request in
+            let path = request.url?.path ?? ""
+            let body = path == "/v1/keysets" ? [valid, bad] : (path.hasSuffix(validID) ? [valid] : [bad])
+            return try JSONSerialization.data(withJSONObject: ["keysets": body])
+        }
+        let mint = try await CashuSwift.loadMint(url: stub.url, session: session)
+        XCTAssertEqual(mint.keysets.map(\.keysetID), [validID])
+        let updated = try await CashuSwift.updatedKeysetsForMint(CashuSwift.Mint(url: stub.url, keysets: []), session: session)
+        XCTAssertEqual(updated.map(\.keysetID), [validID])
+    }
+
     func testKeysetLoadingAcceptsNutshellMaxOrderKey() async throws {
         let keys = ["1": F.point, "9223372036854775808": F.point]
         let id = try CashuSwift.Keyset.calculateHexKeysetIDv2(keyset: keys, unit: "sat", inputFeePPK: 0, finalExpiry: nil)

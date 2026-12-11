@@ -21,12 +21,7 @@ extension CashuSwift {
     public static func loadMint<T: MintRepresenting>(url:URL, type:T.Type = Mint.self, session: URLSession = .shared) async throws -> T {
         let keysetList = try await Network.get(url: url.appending(path: "/v1/keysets"),
                                                expected: KeysetList.self, session: session)
-        var keysetsWithKeys = [Keyset]()
-        for keyset in keysetList.keysets {
-            keysetsWithKeys.append(try await withKeys(keyset, mintURL: url, session: session))
-        }
-        
-        return T(url: url, keysets: keysetsWithKeys)
+        return T(url: url, keysets: try await validKeysets(keysetList.keysets, mintURL: url, session: session))
     }
     
     public static func loadMintInfo(from mint:Mint, session: URLSession = .shared) async throws -> Mint.Info {
@@ -54,11 +49,7 @@ extension CashuSwift {
         
         if remoteIDs != localIDs {
             logger.debug("List of keysets changed.")
-            var keysetsWithKeys = [Keyset]()
-            for keyset in remoteKeysetList.keysets {
-                keysetsWithKeys.append(try await withKeys(keyset, mintURL: mintURL, session: session))
-            }
-            mint.keysets = keysetsWithKeys
+            mint.keysets = try await validKeysets(remoteKeysetList.keysets, mintURL: mintURL, session: session)
         } else {
             logger.debug("No changes in list of keysets.")
         }
@@ -81,19 +72,32 @@ extension CashuSwift {
         
         if remoteIDs != localIDs {
             logger.debug("List of keysets changed.")
-            var keysetsWithKeys = [Keyset]()
-            for keyset in remoteKeysetList.keysets {
-                var new = try await withKeys(keyset, mintURL: mintURL, session: session)
-                
-                let detsecCounter = mint.keysets.first(where: {$0.keysetID == keyset.keysetID})?.derivationCounter ?? 0
-                new.derivationCounter = detsecCounter
-                keysetsWithKeys.append(new)
+            return try await validKeysets(remoteKeysetList.keysets, mintURL: mintURL, session: session).map { keyset in
+                var new = keyset
+                new.derivationCounter = mint.keysets.first(where: {$0.keysetID == keyset.keysetID})?.derivationCounter ?? 0
+                return new
             }
-            return keysetsWithKeys
         } else {
             logger.debug("No changes in list of keysets.")
             return mint.keysets
         }
+    }
+    
+    /// Keysets that fail `withKeys` are skipped, so one odd or newer-version keyset doesn't make the
+    /// whole mint unusable. Throws only when the mint lists keysets but none of them is valid.
+    private static func validKeysets(_ keysets: [Keyset], mintURL: URL, session: URLSession) async throws -> [Keyset] {
+        var valid = [Keyset]()
+        for keyset in keysets {
+            do {
+                valid.append(try await withKeys(keyset, mintURL: mintURL, session: session))
+            } catch CashuError.invalidKeysetID(let reason) {
+                logger.warning("Skipping keyset of \(mintURL): \(reason)")
+            }
+        }
+        guard !valid.isEmpty || keysets.isEmpty else {
+            throw CashuError.invalidKeysetID("Mint \(mintURL) has no valid keysets.")
+        }
+        return valid
     }
     
     /// Fetches a keyset's keys and checks the keyset before it enters the wallet: the mint must
